@@ -111,16 +111,23 @@ class TagFileFragment(): Fragment() {
             tagView.text = tag
             tagView.setBackgroundResource(R.drawable.tag_bg)
             tagView.setTextColor(resources.getColor(R.color.tag_text))
+
+            val dp10 = (10 * resources.displayMetrics.density).toInt()
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            params.setMargins(0, dp10, 0, dp10)
+            tagView.layoutParams = params
+
             tagView.setOnClickListener {
                 if (isSingleTagMode && selectedTag == tag) {
-                    // 再次点击相同标签，显示所有标签
                     isSingleTagMode = false
                     selectedTag = null
                     initTags()
                     fileList.clear()
                     adapter?.updateFiles(fileList)
                 } else {
-                    // 点击不同标签，只显示该标签
                     selectedTag = tag
                     isSingleTagMode = true
                     initTags()
@@ -128,7 +135,6 @@ class TagFileFragment(): Fragment() {
                 }
             }
             tagView.setOnLongClickListener {
-                // 长按标签，显示删除确认对话框
                 showDeleteTagDialog(tag)
                 true
             }
@@ -159,16 +165,23 @@ class TagFileFragment(): Fragment() {
             tagView.text = tag
             tagView.setBackgroundResource(R.drawable.tag_bg)
             tagView.setTextColor(resources.getColor(R.color.tag_text))
+
+            val dp10 = (10 * resources.displayMetrics.density).toInt()
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            params.setMargins(0, dp10, 0, dp10)
+            tagView.layoutParams = params
+
             tagView.setOnClickListener {
                 if (isSingleTagMode && selectedTag == tag) {
-                    // 再次点击相同标签，显示搜索结果的标签列表
                     isSingleTagMode = false
                     selectedTag = null
-                    filterTags(query) // 重新显示搜索结果的标签列表
+                    filterTags(query)
                     fileList.clear()
                     adapter?.updateFiles(fileList)
                 } else {
-                    // 点击不同标签，只显示该标签
                     selectedTag = tag
                     isSingleTagMode = true
                     tagsContainer?.removeAllViews()
@@ -176,15 +189,23 @@ class TagFileFragment(): Fragment() {
                     singleTagView.text = tag
                     singleTagView.setBackgroundResource(R.drawable.tag_bg)
                     singleTagView.setTextColor(resources.getColor(R.color.tag_text))
+
+                    val dp10 = (10 * resources.displayMetrics.density).toInt()
+                    val singleParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    singleParams.setMargins(0, dp10, 0, dp10)
+                    singleTagView.layoutParams = singleParams
+
                     singleTagView.setOnClickListener {
                         isSingleTagMode = false
                         selectedTag = null
-                        filterTags(query) // 再次点击，显示搜索结果的标签列表
+                        filterTags(query)
                         fileList.clear()
                         adapter?.updateFiles(fileList)
                     }
                     singleTagView.setOnLongClickListener {
-                        // 长按标签，显示删除确认对话框
                         showDeleteTagDialog(tag)
                         true
                     }
@@ -193,7 +214,6 @@ class TagFileFragment(): Fragment() {
                 }
             }
             tagView.setOnLongClickListener {
-                // 长按标签，显示删除确认对话框
                 showDeleteTagDialog(tag)
                 true
             }
@@ -434,32 +454,35 @@ class TagFileFragment(): Fragment() {
     }
 
     private fun deleteTag(tag: String) {
-        // 获取所有文件路径
+        if (selectedTag == tag) {
+            isSingleTagMode = false
+            selectedTag = null
+        }
+
         val allKeys = SPUtils.getAllKey()
         allKeys.forEach { filePath ->
             val fileTags = SPUtils.get(filePath)
             if (!fileTags.isNullOrEmpty()) {
-                // 按#号分割标签
                 val tags = fileTags.split("#")
-                // 过滤掉要删除的标签
                 val remainingTags = tags.filter { it.isNotEmpty() && "#$it" != tag }
-                // 重新组合标签
                 val newTags = remainingTags.joinToString("#", prefix = "#")
                 if (newTags.isEmpty()) {
-                    // 如果没有标签了，删除该文件的标签数据
                     SPUtils.delete(filePath)
                 } else {
-                    // 更新标签数据
                     SPUtils.put(filePath, newTags)
                 }
             }
         }
-        // 重新加载标签列表
-        initTags()
-        // 清空文件列表
+
+        val searchQuery = searchEditText?.text?.toString()
+        if (!searchQuery.isNullOrEmpty()) {
+            filterTags(searchQuery)
+        } else {
+            initTags()
+        }
+
         fileList.clear()
         adapter?.updateFiles(fileList)
-        // 显示删除成功提示
         android.widget.Toast.makeText(context, "标签删除成功", android.widget.Toast.LENGTH_SHORT).show()
     }
 

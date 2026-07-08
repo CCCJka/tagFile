@@ -29,7 +29,7 @@ data class FileItem(
 
     fun getIcon(): Int {
         return when {
-            isDirectory -> R.drawable.folder
+            isDirectory -> R.drawable.icon_dir
             name.endsWith(".txt") -> android.R.drawable.ic_menu_edit
             name.endsWith(".jpg") || name.endsWith(".png") || name.endsWith(".jpeg") ->
                 android.R.drawable.ic_menu_gallery

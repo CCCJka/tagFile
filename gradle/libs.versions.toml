@@ -9,6 +9,7 @@ kotlin = "1.9.20"
 coreKtx = "1.9.0"
 lifecycleRuntimeKtx = "2.6.1"
 recyclerviewVersion = "1.2.0"
+viewpager2Version = "1.1.0"
 documentfileVersion = "1.0.1"
 shizukuVersion = "13.1.5"
 materialVersion = "1.10.0"
@@ -25,6 +26,7 @@ androidx-ui = { module = "androidx.compose.ui:ui" }
 androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerviewVersion" }
+androidx-viewpager2 = { group = "androidx.viewpager2", name = "viewpager2", version.ref = "viewpager2Version" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfileVersion" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizukuVersion" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizukuVersion" }
