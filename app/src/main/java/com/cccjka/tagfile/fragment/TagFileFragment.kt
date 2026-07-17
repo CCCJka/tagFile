@@ -28,7 +28,9 @@ class TagFileFragment(): Fragment() {
     private var fileList = mutableListOf<FileItem>()
     private var selectedTag: String? = null
     private var processedTags = mutableSetOf<String>()
-    private var isSingleTagMode = false // 标记是否只显示一个标签
+    private var isSingleTagMode = false
+    private var pathStack = mutableListOf<String>()
+    private var currentPath: String? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -222,31 +224,78 @@ class TagFileFragment(): Fragment() {
     }
 
     private fun loadFilesForTag(tag: String) {
-        fileList.clear()
-        val fileSet = mutableSetOf<String>() // 用于存储已添加文件的绝对路径，避免重复
-        val allKeys = SPUtils.getAllKey()
-        allKeys.forEach { filePath ->
-            val fileTags = SPUtils.get(filePath)
-            if (fileTags?.contains(tag) == true) {
-                val file = File(filePath)
-                if (file.exists()) {
+        Thread {
+            val tempFileList = mutableListOf<FileItem>()
+            val fileSet = mutableSetOf<String>()
+            val allKeys = SPUtils.getAllKey()
+            val shizukuManager = com.cccjka.tagfile.utils.ShizukuManager()
+            shizukuManager.init()
+
+            allKeys.forEach { filePath ->
+                val fileTags = SPUtils.get(filePath)
+                if (fileTags?.contains(tag) == true) {
+                    val file = File(filePath)
                     val absolutePath = file.absolutePath
                     if (!fileSet.contains(absolutePath)) {
+                        val isRestrictedPath = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                            (absolutePath.contains("/Android/data") || absolutePath.contains("/Android/obb"))
+
+                        var isDirectory = file.isDirectory
+                        var size = if (file.isDirectory) 0 else file.length()
+                        var lastModified = file.lastModified()
+
+                        if (isRestrictedPath && shizukuManager.isShizukuAvailable() && shizukuManager.hasPermission()) {
+                            val escapedPath = absolutePath.replace("'", "'\\''")
+                            val metadata = shizukuManager.getFileMetadata(absolutePath)
+                            if (metadata.exists) {
+                                isDirectory = metadata.isDirectory
+                                size = if (metadata.isDirectory) 0 else metadata.size
+                                lastModified = metadata.lastModified
+                            } else {
+                                val isDirCmd = "test -d '$escapedPath' && echo 'true' || echo 'false'"
+                                val isDirResult = shizukuManager.executeCommand(isDirCmd)
+                                isDirectory = isDirResult.trim() == "true"
+
+                                if (!isDirectory) {
+                                    val sizeCmd = "stat -c '%s' '$escapedPath'"
+                                    val sizeResult = shizukuManager.executeCommand(sizeCmd)
+                                    size = sizeResult.trim().toLongOrNull() ?: 0L
+                                } else {
+                                    size = 0L
+                                }
+
+                                val timeCmd = "stat -c '%Y' '$escapedPath'"
+                                val timeResult = shizukuManager.executeCommand(timeCmd)
+                                lastModified = timeResult.trim().toLongOrNull() ?: 0L
+                            }
+                        } else {
+                            isDirectory = file.isDirectory
+                            size = if (file.isDirectory) 0 else file.length()
+                            lastModified = file.lastModified()
+                        }
+
                         val fileItem = FileItem(
                             file = file,
                             name = file.name,
                             path = absolutePath,
-                            isDirectory = file.isDirectory,
-                            size = if (file.isDirectory) 0 else file.length(),
-                            lastModified = Date(file.lastModified())
+                            isDirectory = isDirectory,
+                            size = size,
+                            lastModified = Date(lastModified)
                         )
-                        fileList.add(fileItem)
+                        tempFileList.add(fileItem)
                         fileSet.add(absolutePath)
                     }
                 }
             }
-        }
-        adapter?.updateFiles(fileList)
+
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                fileList.clear()
+                fileList.addAll(tempFileList)
+                adapter?.updateFiles(fileList)
+                pathStack.clear()
+                currentPath = null
+            }
+        }.start()
     }
 
     private fun showFileOptionsDialog(fileItem: FileItem) {
@@ -384,24 +433,97 @@ class TagFileFragment(): Fragment() {
     }
 
     private fun openFile(file: File) {
-        try {
-            val uri = context?.let {
-                androidx.core.content.FileProvider.getUriForFile(
-                    it,
-                    "${it.packageName}.fileprovider",
-                    file
-                )
-            }
+        val absolutePath = file.absolutePath
+        val isRestrictedPath = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            (absolutePath.contains("/Android/data") || absolutePath.contains("/Android/obb"))
 
-            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, getMimeType(file.absolutePath))
-                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+        if (isRestrictedPath) {
+            copyAndOpenFile(absolutePath)
+        } else {
+            try {
+                val uri = context?.let {
+                    androidx.core.content.FileProvider.getUriForFile(
+                        it,
+                        "${it.packageName}.fileprovider",
+                        file
+                    )
+                }
 
-            startActivity(android.content.Intent.createChooser(intent, "打开文件"))
-        } catch (e: Exception) {
-            android.widget.Toast.makeText(context, "无法打开此文件类型", android.widget.Toast.LENGTH_SHORT).show()
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, getMimeType(file.absolutePath))
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+
+                startActivity(android.content.Intent.createChooser(intent, "打开文件"))
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, "无法打开此文件类型", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
+    }
+
+    private fun copyAndOpenFile(sourcePath: String) {
+        val shizukuManager = com.cccjka.tagfile.utils.ShizukuManager()
+        if (!shizukuManager.isShizukuAvailable() || !shizukuManager.hasPermission()) {
+            android.widget.Toast.makeText(context, "Shizuku 不可用或无权限", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        Thread {
+            try {
+                val fileName = sourcePath.substring(sourcePath.lastIndexOf("/") + 1)
+                val tempDir = context?.cacheDir ?: return@Thread
+                val tempFile = File(tempDir, fileName)
+
+                val cmd = "cp \"$sourcePath\" \"${tempFile.absolutePath}\""
+                val shizukuClass = rikka.shizuku.Shizuku::class.java
+                val newProcessMethod = shizukuClass.getDeclaredMethod(
+                    "newProcess",
+                    Array<String>::class.java,
+                    Array<String>::class.java,
+                    String::class.java
+                )
+                newProcessMethod.isAccessible = true
+
+                val process = newProcessMethod.invoke(
+                    null,
+                    arrayOf("/system/bin/sh", "-c", cmd),
+                    null,
+                    null
+                ) as Process
+
+                val exitCode = process.waitFor()
+                if (exitCode == 0) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            val uri = context?.let {
+                                androidx.core.content.FileProvider.getUriForFile(
+                                    it,
+                                    "${it.packageName}.fileprovider",
+                                    tempFile
+                                )
+                            }
+
+                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, getMimeType(sourcePath))
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+
+                            startActivity(android.content.Intent.createChooser(intent, "打开文件"))
+                        } catch (e: Exception) {
+                            android.widget.Toast.makeText(context, "无法打开此文件类型", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(context, "复制文件失败", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(context, "复制文件失败: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
     }
 
     private fun getMimeType(path: String): String {
@@ -418,7 +540,18 @@ class TagFileFragment(): Fragment() {
     }
 
     private fun openDirectory(directory: File) {
-        if (directory.exists() && directory.isDirectory) {
+        val absolutePath = directory.absolutePath
+        val isRestrictedPath = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            (absolutePath.contains("/Android/data") || absolutePath.contains("/Android/obb"))
+
+        if (currentPath != null) {
+            pathStack.add(currentPath!!)
+        }
+        currentPath = absolutePath
+
+        if (isRestrictedPath) {
+            loadFilesWithShizuku(absolutePath)
+        } else if (directory.exists() && directory.isDirectory) {
             val directoryItems = mutableListOf<FileItem>()
             val files = directory.listFiles()
             files?.forEach { file ->
@@ -438,6 +571,95 @@ class TagFileFragment(): Fragment() {
         } else {
             android.widget.Toast.makeText(context, "无法访问该目录", android.widget.Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun loadFilesWithShizuku(path: String) {
+        val shizukuManager = com.cccjka.tagfile.utils.ShizukuManager()
+        shizukuManager.listFilesAsync(path, object : com.cccjka.tagfile.utils.ShizukuManager.FileListCallback {
+            override fun onResult(files: List<String>) {
+                val fileItems = mutableListOf<FileItem>()
+                files.forEach { line ->
+                    val trimmedLine = line.trim()
+                    if (trimmedLine.isEmpty() || trimmedLine.startsWith("total ")) {
+                        return@forEach
+                    }
+                    val parts = trimmedLine.split(Regex("\\s+"))
+                    if (parts.size < 8) {
+                        return@forEach
+                    }
+                    val isDir = parts[0].startsWith("d")
+                    val size = parts[4].toLongOrNull() ?: 0L
+                    val nameStartIndex = if (parts[5].contains("-")) 7 else 8
+                    val name = parts.subList(nameStartIndex, parts.size).joinToString(" ")
+                    val fullPath = if (path.endsWith("/")) "$path$name" else "$path/$name"
+
+                    fileItems.add(FileItem(
+                        file = File(fullPath),
+                        name = name,
+                        path = fullPath,
+                        isDirectory = isDir,
+                        size = if (isDir) 0 else size,
+                        lastModified = Date()
+                    ))
+                }
+                fileList.clear()
+                fileList.addAll(fileItems)
+                adapter?.updateFiles(fileList)
+            }
+
+            override fun onError() {
+                android.widget.Toast.makeText(context, "Shizuku 访问失败", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+
+    fun goBack() {
+        if (pathStack.isNotEmpty()) {
+            val parentPath = pathStack.removeLast()
+            currentPath = parentPath
+            loadDirectoryContent(parentPath)
+        } else if (isSingleTagMode && selectedTag != null) {
+            isSingleTagMode = false
+            selectedTag = null
+            initTags()
+            fileList.clear()
+            adapter?.updateFiles(fileList)
+        }
+    }
+
+    private fun loadDirectoryContent(path: String) {
+        val isRestrictedPath = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            (path.contains("/Android/data") || path.contains("/Android/obb"))
+
+        if (isRestrictedPath) {
+            loadFilesWithShizuku(path)
+        } else {
+            val directory = File(path)
+            if (directory.exists() && directory.isDirectory) {
+                val directoryItems = mutableListOf<FileItem>()
+                val files = directory.listFiles()
+                files?.forEach { file ->
+                    val fileItem = FileItem(
+                        file = file,
+                        name = file.name,
+                        path = file.absolutePath,
+                        isDirectory = file.isDirectory,
+                        size = if (file.isDirectory) 0 else file.length(),
+                        lastModified = Date(file.lastModified())
+                    )
+                    directoryItems.add(fileItem)
+                }
+                fileList.clear()
+                fileList.addAll(directoryItems)
+                adapter?.updateFiles(fileList)
+            } else {
+                android.widget.Toast.makeText(context, "无法访问该目录", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun isRootDirectory(): Boolean {
+        return pathStack.isEmpty() && (!isSingleTagMode || selectedTag == null)
     }
 
     private fun showDeleteTagDialog(tag: String) {

@@ -2,6 +2,8 @@ package com.cccjka.tagfile
 
 import android.os.Bundle
 import android.os.Environment
+import android.os.Build
+import android.window.OnBackInvokedDispatcher
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.viewpager2.adapter.FragmentStateAdapter
@@ -21,6 +23,18 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         initViews()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) {
+                handleBackPressed()
+            }
+        }
+    }
+
+    private fun handleBackPressed() {
+        onBackPressed()
     }
 
     private fun initViews() {
@@ -46,6 +60,11 @@ class MainActivity : AppCompatActivity() {
         return fragment as? NormalFileFragment
     }
 
+    private fun getTagFileFragment(): TagFileFragment? {
+        val fragment = supportFragmentManager.findFragmentByTag("f1")
+        return fragment as? TagFileFragment
+    }
+
     fun navigateToDirectory(directory: File) {
         getNormalFileFragment()?.navigateToDirectory(directory)
         viewPager?.currentItem = 0
@@ -53,7 +72,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onBackPressed() {
         if (viewPager?.currentItem == 1) {
-            viewPager?.currentItem = 0
+            val fragment = getTagFileFragment()
+            if (fragment != null && !fragment.isRootDirectory()) {
+                fragment.goBack()
+            } else {
+                viewPager?.currentItem = 0
+            }
         } else if (viewPager?.currentItem == 0) {
             val fragment = getNormalFileFragment()
             if (fragment != null && !fragment.isRootDirectory()) {

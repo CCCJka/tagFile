@@ -195,11 +195,109 @@ class ShizukuManager {
         }
     }
 
+    data class FileMetadata(
+        val exists: Boolean,
+        val isDirectory: Boolean,
+        val size: Long,
+        val lastModified: Long
+    )
+
+    fun getFileMetadata(path: String): FileMetadata {
+        if (!isShizukuAvailable() || !hasPermission()) {
+            Log.e(TAG, "getFileMetadata: Shizuku not available or no permission")
+            return FileMetadata(false, false, 0, 0)
+        }
+
+        try {
+            val escapedPath = path.replace("'", "'\\''")
+            val cmd = "stat -c '%F|%s|%Y' '$escapedPath'"
+            Log.d(TAG, "Executing stat command via reflection: $cmd")
+
+            val shizukuClass = Shizuku::class.java
+            val newProcessMethod = shizukuClass.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            )
+            newProcessMethod.isAccessible = true
+
+            val process = newProcessMethod.invoke(
+                null,
+                arrayOf("/system/bin/sh", "-c", cmd),
+                null,
+                null
+            ) as Process
+
+            val exitCode = process.waitFor()
+            if (exitCode != 0) {
+                Log.d(TAG, "getFileMetadata exit code: $exitCode, file may not exist")
+                return FileMetadata(false, false, 0, 0)
+            }
+
+            val reader = BufferedReader(InputStreamReader(process.inputStream))
+            val line = reader.readLine()
+            reader.close()
+
+            if (line != null) {
+                val parts = line.split("|")
+                if (parts.size >= 3) {
+                    val isDirectory = parts[0].trim() == "directory"
+                    val size = parts[1].trim().toLongOrNull() ?: 0L
+                    val lastModified = parts[2].trim().toLongOrNull() ?: 0L
+                    return FileMetadata(true, isDirectory, size, lastModified)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "getFileMetadata error: ${e.message}", e)
+        }
+        return FileMetadata(false, false, 0, 0)
+    }
+
     fun ensureShizukuProvider(context: android.content.Context) {
         try {
             ShizukuProvider.enableMultiProcessSupport(true)
         } catch (e: Exception) {
             Log.e(TAG, "ensureShizukuProvider error: ${e.message}", e)
+        }
+    }
+
+    fun executeCommand(cmd: String): String {
+        if (!isShizukuAvailable() || !hasPermission()) {
+            Log.e(TAG, "executeCommand: Shizuku not available or no permission")
+            return ""
+        }
+
+        try {
+            Log.d(TAG, "Executing command via reflection: $cmd")
+
+            val shizukuClass = Shizuku::class.java
+            val newProcessMethod = shizukuClass.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            )
+            newProcessMethod.isAccessible = true
+
+            val process = newProcessMethod.invoke(
+                null,
+                arrayOf("/system/bin/sh", "-c", cmd),
+                null,
+                null
+            ) as Process
+
+            val exitCode = process.waitFor()
+            Log.d(TAG, "executeCommand exit code: $exitCode")
+
+            val reader = BufferedReader(InputStreamReader(process.inputStream))
+            val line = reader.readLine()
+            reader.close()
+
+            return line ?: ""
+        } catch (e: Exception) {
+            Log.e(TAG, "executeCommand error: ${e.message}", e)
+            return ""
         }
     }
 }
